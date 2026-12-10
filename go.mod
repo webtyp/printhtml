@@ -7,4 +7,4 @@ require (
 	webtyp.com/fmt v1.0.5
 )
 
-require webtyp.com/model v0.2.31 // indirect
+require webtyp.com/model v0.2.33 // indirect
