@@ -1,6 +1,6 @@
-webtyp.com/document v0.0.3 h1:pt4CyijxyNwMLssILM5eQ/Z4GxRFI/HXkAmMJd0se3E=
-webtyp.com/document v0.0.3/go.mod h1:74ifdxgeIT0SBw8PNIMDV9QXaQis82FBpiWm1Jcr+Jc=
+webtyp.com/document v0.0.5 h1:dwRsd0f3U/y+H5HM/dTfeTE7tf1zUvJ3R3KFyn42CwE=
+webtyp.com/document v0.0.5/go.mod h1:vTLgjb4v7MOwWwYg9kWJfjj2S+pbz41LCJJ3spxJYdY=
 webtyp.com/fmt v1.0.5 h1:d1BLGgq19j+ENOmupMc4g82+Rl5m1nWTYSUHBNhe9JU=
 webtyp.com/fmt v1.0.5/go.mod h1:FmTxx713R45J21kbH5JOmKGaaCap3fJPA9Yl2n4Ch7U=
-webtyp.com/model v0.2.34 h1:0lMnxEValYg0SmFKlWzw6Cjn41XKB6GJ1STnpFtDuZw=
-webtyp.com/model v0.2.34/go.mod h1:UQYKPyr+VmirnvSoWNmFgUDAijSlT2x3Ynn/QpUbkoU=
+webtyp.com/model v0.2.35 h1:NMMXmyZpVIdHUTA3DZEhA8JYn51pSyXKS7xfNY7xrfI=
+webtyp.com/model v0.2.35/go.mod h1:UQYKPyr+VmirnvSoWNmFgUDAijSlT2x3Ynn/QpUbkoU=
