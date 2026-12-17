@@ -8,3 +8,5 @@ require (
 )
 
 require webtyp.com/model v0.2.36 // indirect
+
+replace webtyp.com/document => ../document

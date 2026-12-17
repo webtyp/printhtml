@@ -1,8 +1,14 @@
 // Package printhtml implements webtyp.com/document.Engine by rendering declarative documents
 // into self-contained HTML5 with @page CSS rules (80 mm thermal roll, Letter, or A4).
+//
+// Every rule lives in the one <style> element of <head>; the output never carries a style
+// attribute, because the page shows it in a blob: iframe that inherits the app's
+// Content-Security-Policy (style-src 'self'), which drops style attributes. The page applies
+// that <style> through CSSOM (webtyp.com/dom Reference.FitFrame).
 package printhtml
 
 import (
+	"encoding/base64"
 	"strings"
 
 	"webtyp.com/document"
@@ -10,7 +16,7 @@ import (
 )
 
 // Engine renders document.Doc values into self-contained HTML5 documents ready for preview
-// (components/mediaviewer) and printing (webtyp/print.HTML).
+// (components/mediaviewer) and printing.
 type Engine struct{}
 
 // NewEngine returns a document.Engine that renders PrintOnly documents to HTML with @page rules.
@@ -33,72 +39,134 @@ func (e *Engine) Render(doc *document.Doc, done func(document.Rendered, error)) 
 	done(document.Rendered{Format: document.FormatHTML, Bytes: data}, nil)
 }
 
+// Class names shared by the markup and the stylesheet.
+const (
+	classBold         = "b"
+	classItalic       = "i"
+	classAlignCenter  = "al-c"
+	classAlignRight   = "al-r"
+	classAlignJustify = "al-j"
+)
+
+// generatedRules collects the rules for values only known while rendering (column widths,
+// space heights, grid columns), once each, in the order they first appear.
+type generatedRules struct {
+	names []string
+	css   strings.Builder
+}
+
+func (g *generatedRules) add(name, declarations string) string {
+	for _, n := range g.names {
+		if n == name {
+			return name
+		}
+	}
+	g.names = append(g.names, name)
+	g.css.WriteString(".")
+	g.css.WriteString(name)
+	g.css.WriteString("{")
+	g.css.WriteString(declarations)
+	g.css.WriteString("}")
+	return name
+}
+
 // RenderBytes renders doc into a standalone HTML5 document with @page rules.
 func RenderBytes(doc *document.Doc) ([]byte, error) {
 	if doc == nil {
 		return nil, document.ErrInvalidDoc
 	}
-	var b strings.Builder
-	b.WriteString("<!doctype html><html><head><meta charset=\"utf-8\"><style>")
-	b.WriteString(pageCSS(doc.Paper))
-	b.WriteString("</style></head><body><main class=\"doc\">")
+	var body strings.Builder
+	var rules generatedRules
+	body.WriteString("<main class=\"doc\">")
 
 	if doc.HeaderImage != "" || doc.HeaderLeft != "" || doc.HeaderRight != "" {
-		b.WriteString("<header class=\"doc-header\">")
+		body.WriteString("<header class=\"doc-header\">")
 		if doc.HeaderImage != "" {
-			b.WriteString("<img class=\"doc-logo\" src=\"")
-			writeEscaped(&b, doc.HeaderImage)
-			b.WriteString("\" alt=\"\">")
+			src, err := imageSource(doc, doc.HeaderImage)
+			if err != nil {
+				return nil, err
+			}
+			body.WriteString("<img class=\"doc-logo\" src=\"")
+			writeEscaped(&body, src)
+			body.WriteString("\" alt=\"\">")
 		}
 		if doc.HeaderLeft != "" {
-			b.WriteString("<span class=\"doc-hleft\">")
-			writeEscaped(&b, doc.HeaderLeft)
-			b.WriteString("</span>")
+			body.WriteString("<span class=\"doc-hleft\">")
+			writeEscaped(&body, doc.HeaderLeft)
+			body.WriteString("</span>")
 		}
 		if doc.HeaderRight != "" {
-			b.WriteString("<span class=\"doc-hright\">")
-			writeEscaped(&b, doc.HeaderRight)
-			b.WriteString("</span>")
+			body.WriteString("<span class=\"doc-hright\">")
+			writeEscaped(&body, doc.HeaderRight)
+			body.WriteString("</span>")
 		}
-		b.WriteString("</header>")
+		body.WriteString("</header>")
 	}
 
 	for i := range doc.Blocks {
-		if err := renderBlock(&b, &doc.Blocks[i]); err != nil {
+		if err := renderBlock(&body, &rules, doc, &doc.Blocks[i]); err != nil {
 			return nil, err
 		}
 	}
 
 	if doc.FooterCenter != "" {
-		b.WriteString("<footer class=\"doc-footer\">")
-		writeEscaped(&b, doc.FooterCenter)
-		b.WriteString("</footer>")
+		body.WriteString("<footer class=\"doc-footer\">")
+		writeEscaped(&body, doc.FooterCenter)
+		body.WriteString("</footer>")
 	}
+	body.WriteString("</main>")
 
-	b.WriteString("</main></body></html>")
+	var b strings.Builder
+	b.WriteString("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>")
+	b.WriteString(pageCSS(doc.Paper))
+	b.WriteString(rules.css.String())
+	b.WriteString("</style></head><body>")
+	b.WriteString(body.String())
+	b.WriteString("</body></html>")
 	return []byte(b.String()), nil
 }
+
+// Shared rules of every paper: classes for bold/italic/alignment, the image grid and page breaks.
+const commonCSS = ".b{font-weight:700}.i{font-style:italic}.al-c{text-align:center}.al-r{text-align:right}.al-j{text-align:justify}" +
+	".img-grid{display:grid;gap:.4em;margin:.4em 0}.img-grid img{width:100%;height:auto;display:block}" +
+	".page-break{page-break-before:always;break-before:page}" +
+	"table{width:100%;border-collapse:collapse}td{vertical-align:top}"
 
 func pageCSS(paper string) string {
 	switch paper {
 	case document.Roll80mm:
-		return "@page{size:80mm auto;margin:4mm}" +
-			"body{margin:0;padding:4mm;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.35;color:#000;background:#fff}" +
-			".doc{width:72mm;margin:0 auto}" +
-			".doc-header{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px}" +
-			".doc-logo{max-width:24mm;height:auto}" +
-			"h1{font-size:13px;margin:4px 0}h2{font-size:12px;margin:4px 0}h3{font-size:11px;margin:3px 0}" +
-			"p{margin:2px 0}hr{border:0;border-top:1px dashed #000;margin:6px 0}" +
-			"table{width:100%;border-collapse:collapse;margin:4px 0}td{padding:2px 2px;vertical-align:top}" +
-			".img-grid{display:grid;gap:4px;margin:4px 0}.img-grid img{width:100%;height:auto;display:block}" +
-			".page-break{page-break-before:always;break-before:page}" +
-			".doc-footer{margin-top:8px;text-align:center;font-size:10px}"
+		return rollCSS
 	case document.A4:
 		return basePagedCSS("A4")
 	default:
 		return basePagedCSS("letter")
 	}
 }
+
+// rollCSS: on screen the voucher fills the whole viewer with a crisp sans font that grows with it
+// (reception reads it all day, never zooms); colours only tell parts apart. In print it becomes
+// black on white, 72 mm wide, no backgrounds: a thermal printer prints it as is.
+const rollCSS = "@page{size:80mm auto;margin:3mm}" +
+	":root{color-scheme:light}" +
+	"html,body{margin:0;background:#fff}" +
+	"body{color:#1f1e26;font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;font-size:clamp(14px,3vw,20px);line-height:1.4;-webkit-font-smoothing:antialiased}" +
+	".doc{box-sizing:border-box;width:100%;padding:.9em 1.1em}" +
+	".doc-header{display:flex;align-items:center;gap:.6em;padding-bottom:.45em;margin-bottom:.6em;border-bottom:2px solid #2a7fe0}" +
+	".doc-logo{height:2.2em;width:auto}" +
+	".doc-hleft,.doc-hright{font-weight:700;font-size:1.05em}" +
+	"h1{font-size:1.1em;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin:.3em 0 .5em}" +
+	"h2{font-size:1.05em;margin:.4em 0}h3{font-size:.95em;margin:.6em 0 .15em;color:#3d3b47}" +
+	"p{margin:.15em 0}" +
+	"hr{border:0;border-top:1px dashed #c9c7d4;margin:.6em 0}" +
+	"table{margin:.2em 0}td{padding:.18em .6em .18em 0;font-weight:600}td.b{color:#5b5968;white-space:nowrap;width:1%}" +
+	".doc-footer{margin-top:.8em;padding-top:.5em;border-top:1px dashed #c9c7d4;text-align:center;font-size:.78em;color:#6b697a}" +
+	commonCSS +
+	"@media print{" +
+	"body{font-size:11.5px;color:#000}" +
+	".doc{width:72mm;padding:0}" +
+	"*{color:#000 !important;background:none !important;border-color:#000 !important;box-shadow:none !important}" +
+	".doc-logo{filter:grayscale(1) contrast(1.4)}" +
+	"}"
 
 func basePagedCSS(size string) string {
 	return "@page{size:" + size + ";margin:15mm}" +
@@ -108,51 +176,52 @@ func basePagedCSS(size string) string {
 		".doc-logo{max-width:30mm;height:auto}" +
 		"h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:6px 0}h3{font-size:13px;margin:4px 0}" +
 		"p{margin:4px 0}hr{border:0;border-top:1px solid #ccc;margin:8px 0}" +
-		"table{width:100%;border-collapse:collapse;margin:6px 0}td{padding:3px 4px;vertical-align:top}" +
-		".img-grid{display:grid;gap:6px;margin:6px 0}.img-grid img{width:100%;height:auto;display:block}" +
-		".page-break{page-break-before:always;break-before:page}" +
-		".doc-footer{margin-top:12px;text-align:center;font-size:10px;color:#555}"
+		"table{margin:6px 0}td{padding:3px 4px}" +
+		".doc-footer{margin-top:12px;text-align:center;font-size:10px;color:#555}" +
+		commonCSS
 }
 
-func renderBlock(b *strings.Builder, blk *document.Block) error {
+func renderBlock(b *strings.Builder, rules *generatedRules, doc *document.Doc, blk *document.Block) error {
 	switch blk.Kind {
 	case document.BlockKindPage:
 		b.WriteString("<div class=\"page-break\"></div>")
 	case document.BlockKindH1:
-		writeHeading(b, "h1", blk.Text, blk.Align)
+		writeTextElement(b, "h1", blk.Text, false, false, blk.Align)
 	case document.BlockKindH2:
-		writeHeading(b, "h2", blk.Text, blk.Align)
+		writeTextElement(b, "h2", blk.Text, false, false, blk.Align)
 	case document.BlockKindH3:
-		writeHeading(b, "h3", blk.Text, blk.Align)
+		writeTextElement(b, "h3", blk.Text, false, false, blk.Align)
 	case document.BlockKindText:
-		b.WriteString("<p")
-		writeInlineStyle(b, blk.Bold, blk.Italic, blk.Align)
-		b.WriteString(">")
-		writeEscaped(b, blk.Text)
-		b.WriteString("</p>")
+		writeTextElement(b, "p", blk.Text, blk.Bold, blk.Italic, blk.Align)
 	case document.BlockKindSpace:
 		mm := blk.SpaceMm
 		if mm <= 0 {
 			mm = 2
 		}
-		b.WriteString("<div style=\"height:")
-		b.WriteString(fmt.Convert(mm).String())
-		b.WriteString("mm\"></div>")
+		n := fmt.Convert(mm).String()
+		b.WriteString("<div class=\"")
+		b.WriteString(rules.add("sp-"+n, "height:"+n+"mm"))
+		b.WriteString("\"></div>")
 	case document.BlockKindSeparator:
 		b.WriteString("<hr>")
 	case document.BlockKindTable:
-		renderTable(b, blk)
+		return renderTable(b, rules, blk)
 	case document.BlockKindImageGrid:
 		cols := blk.Columns
 		if cols < 1 {
 			cols = 1
 		}
-		b.WriteString("<div class=\"img-grid\" style=\"grid-template-columns:repeat(")
-		b.WriteString(fmt.Convert(cols).String())
-		b.WriteString(",1fr)\">")
+		n := fmt.Convert(cols).String()
+		b.WriteString("<div class=\"img-grid ")
+		b.WriteString(rules.add("cols-"+n, "grid-template-columns:repeat("+n+",1fr)"))
+		b.WriteString("\">")
 		for _, img := range blk.Images {
+			src, err := imageSource(doc, img.Path)
+			if err != nil {
+				return err
+			}
 			b.WriteString("<img src=\"")
-			writeEscaped(b, img.Path)
+			writeEscaped(b, src)
 			b.WriteString("\" alt=\"\">")
 		}
 		b.WriteString("</div>")
@@ -162,10 +231,43 @@ func renderBlock(b *strings.Builder, blk *document.Block) error {
 	return nil
 }
 
-func writeHeading(b *strings.Builder, tag, text, align string) {
+// imageSource returns what an <img> of the document points at. A picture the document carries in Doc.Files is
+// written inline as a data: URL: the page shows the HTML in a blob: frame, where a relative path resolves to
+// nothing. A path the document does not carry is written as given.
+func imageSource(doc *document.Doc, path string) (string, error) {
+	for _, f := range doc.Files {
+		if f.Path != path || len(f.Data) == 0 {
+			continue
+		}
+		mime, ok := imageMIME(path)
+		if !ok {
+			return "", fmt.Err(document.ErrInvalidDoc, "image", path)
+		}
+		return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(f.Data), nil
+	}
+	return path, nil
+}
+
+// imageMIME names the picture type from the file extension.
+func imageMIME(path string) (string, bool) {
+	lower := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(lower, ".svg"):
+		return "image/svg+xml", true
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png", true
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg", true
+	case strings.HasSuffix(lower, ".webp"):
+		return "image/webp", true
+	}
+	return "", false
+}
+
+func writeTextElement(b *strings.Builder, tag, text string, bold, italic bool, align string) {
 	b.WriteString("<")
 	b.WriteString(tag)
-	writeInlineStyle(b, false, false, align)
+	writeClasses(b, bold, italic, align)
 	b.WriteString(">")
 	writeEscaped(b, text)
 	b.WriteString("</")
@@ -173,15 +275,19 @@ func writeHeading(b *strings.Builder, tag, text, align string) {
 	b.WriteString(">")
 }
 
-func renderTable(b *strings.Builder, blk *document.Block) {
+func renderTable(b *strings.Builder, rules *generatedRules, blk *document.Block) error {
 	b.WriteString("<table>")
 	if len(blk.Cols) > 0 {
 		b.WriteString("<colgroup>")
 		for _, c := range blk.Cols {
 			b.WriteString("<col")
 			if c.Width != "" && c.Width != "auto" {
-				b.WriteString(" style=\"width:")
-				writeEscaped(b, c.Width)
+				name, ok := widthClass(c.Width)
+				if !ok {
+					return fmt.Err(document.ErrInvalidDoc, "width", c.Width)
+				}
+				b.WriteString(" class=\"")
+				b.WriteString(rules.add(name, "width:"+c.Width))
 				b.WriteString("\"")
 			}
 			b.WriteString(">")
@@ -193,7 +299,7 @@ func renderTable(b *strings.Builder, blk *document.Block) {
 		b.WriteString("<tr>")
 		for _, cell := range r.Cells {
 			b.WriteString("<td")
-			writeInlineStyle(b, cell.Bold, cell.Italic, cell.Align)
+			writeClasses(b, cell.Bold, cell.Italic, cell.Align)
 			b.WriteString(">")
 			writeEscaped(b, cell.Text)
 			b.WriteString("</td>")
@@ -201,29 +307,53 @@ func renderTable(b *strings.Builder, blk *document.Block) {
 		b.WriteString("</tr>")
 	}
 	b.WriteString("</tbody></table>")
+	return nil
 }
 
-func writeInlineStyle(b *strings.Builder, bold, italic bool, align string) {
-	var parts []string
+// widthClass turns a column width such as "36%" or "25.5mm" into a class name ("w-36p",
+// "w-25_5mm"). Anything else is rejected: the value goes into the stylesheet.
+func widthClass(width string) (string, bool) {
+	num, unit := width, ""
+	switch {
+	case strings.HasSuffix(width, "%"):
+		num, unit = width[:len(width)-1], "p"
+	case strings.HasSuffix(width, "mm"):
+		num, unit = width[:len(width)-2], "mm"
+	default:
+		return "", false
+	}
+	if num == "" {
+		return "", false
+	}
+	for i := 0; i < len(num); i++ {
+		if (num[i] < '0' || num[i] > '9') && num[i] != '.' {
+			return "", false
+		}
+	}
+	return "w-" + strings.ReplaceAll(num, ".", "_") + unit, true
+}
+
+func writeClasses(b *strings.Builder, bold, italic bool, align string) {
+	var names []string
 	if bold {
-		parts = append(parts, "font-weight:700")
+		names = append(names, classBold)
 	}
 	if italic {
-		parts = append(parts, "font-style:italic")
+		names = append(names, classItalic)
 	}
 	switch align {
 	case document.AlignCenter:
-		parts = append(parts, "text-align:center")
+		names = append(names, classAlignCenter)
 	case document.AlignRight:
-		parts = append(parts, "text-align:right")
+		names = append(names, classAlignRight)
 	case document.AlignJustify:
-		parts = append(parts, "text-align:justify")
+		names = append(names, classAlignJustify)
 	}
-	if len(parts) == 0 {
+	if len(names) == 0 {
 		return
 	}
-	b.WriteString(" style=\"")
-	b.WriteString(strings.Join(parts, ";"))
+	b.WriteString(" class=\"")
+	b.WriteString(strings.Join(names, " "))
 	b.WriteString("\"")
 }
 
