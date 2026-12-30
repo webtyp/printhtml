@@ -169,16 +169,24 @@ const rollCSS = "@page{size:80mm auto;margin:3mm}" +
 	"}"
 
 func basePagedCSS(size string) string {
-	return "@page{size:" + size + ";margin:15mm}" +
-		"body{margin:0;padding:15mm;font-family:system-ui,-apple-system,sans-serif;font-size:12px;line-height:1.45;color:#111;background:#fff}" +
-		".doc{max-width:180mm;margin:0 auto}" +
-		".doc-header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}" +
-		".doc-logo{max-width:30mm;height:auto}" +
-		"h1{font-size:18px;margin:8px 0}h2{font-size:15px;margin:6px 0}h3{font-size:13px;margin:4px 0}" +
-		"p{margin:4px 0}hr{border:0;border-top:1px solid #ccc;margin:8px 0}" +
-		"table{margin:6px 0}td{padding:3px 4px}" +
-		".doc-footer{margin-top:12px;text-align:center;font-size:10px;color:#555}" +
-		commonCSS
+	return "@page{size:" + size + ";margin:14mm 16mm}" +
+		":root{color-scheme:light}" +
+		"html,body{margin:0;background:#fff}" +
+		"body{color:#1f1e26;font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;font-size:13.5px;line-height:1.45;-webkit-font-smoothing:antialiased}" +
+		".doc{box-sizing:border-box;width:100%;padding:22px 28px}" +
+		".doc-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:14px;border-bottom:2px solid #2a7fe0}" +
+		".doc-logo{max-height:36px;width:auto}" +
+		".doc-hleft,.doc-hright{font-weight:700;font-size:14px}" +
+		"h1{font-size:20px;font-weight:800;margin:6px 0 4px}" +
+		"h2{font-size:16px;margin:10px 0 4px}" +
+		"h3{font-size:13.5px;font-weight:700;color:#2d2b38;margin:12px 0 6px}" +
+		"p{margin:5px 0}" +
+		"hr{border:0;border-top:1px solid #d8dbe6;margin:12px 0}" +
+		"table{margin:8px 0}td{padding:6px 8px;border-bottom:1px solid #eceef5}" +
+		"tr:first-child td.b{background:#f6f8fc;border-bottom:1px solid #d8dbe6}" +
+		".doc-footer{margin-top:16px;padding-top:8px;border-top:1px solid #d8dbe6;text-align:center;font-size:11.5px;color:#6b697a}" +
+		commonCSS +
+		"@media print{body{font-size:11.5px}.doc{padding:0}}"
 }
 
 func renderBlock(b *strings.Builder, rules *generatedRules, doc *document.Doc, blk *document.Block) error {
@@ -206,6 +214,8 @@ func renderBlock(b *strings.Builder, rules *generatedRules, doc *document.Doc, b
 		b.WriteString("<hr>")
 	case document.BlockKindTable:
 		return renderTable(b, rules, blk)
+	case document.BlockKindChart:
+		renderChartHTML(b, rules, blk)
 	case document.BlockKindImageGrid:
 		cols := blk.Columns
 		if cols < 1 {
@@ -374,4 +384,55 @@ func writeEscaped(b *strings.Builder, s string) {
 			b.WriteByte(s[i])
 		}
 	}
+}
+
+// renderChartHTML draws horizontal bars as inline vector <svg> elements so every browser and PDF
+// printer renders them even when "Background graphics" is unchecked in the print dialog.
+func renderChartHTML(b *strings.Builder, rules *generatedRules, blk *document.Block) {
+	if len(blk.ChartItems) == 0 {
+		return
+	}
+	maxVal := 0.0
+	for _, it := range blk.ChartItems {
+		if it.Value > maxVal {
+			maxVal = it.Value
+		}
+	}
+	if maxVal <= 0 {
+		maxVal = 1
+	}
+	rules.add("doc-chart", "margin:8px 0;-webkit-print-color-adjust:exact;print-color-adjust:exact")
+	rules.add("doc-chart-row", "display:grid;grid-template-columns:34% 1fr 26%;align-items:center;gap:8px;margin:5px 0;font-size:12.5px")
+	rules.add("doc-chart-bar", "display:block;width:100%;height:12px")
+	rules.add("doc-chart-bg", "fill:#eceef5")
+	rules.add("doc-chart-fg", "fill:#3e67e6")
+	rules.add("doc-chart-detail", "text-align:right;color:#555")
+	b.WriteString("<div class=\"doc-chart\">")
+	if blk.Text != "" {
+		writeTextElement(b, "h3", blk.Text, false, false, "")
+	}
+	for _, it := range blk.ChartItems {
+		pct := int64((it.Value / maxVal) * 100)
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		pctStr := fmt.Convert(pct).String()
+		detail := it.Detail
+		if detail == "" {
+			detail = fmt.Convert(it.Value).String()
+		}
+		b.WriteString("<div class=\"doc-chart-row\"><span>")
+		writeEscaped(b, it.Label)
+		b.WriteString("</span><svg class=\"doc-chart-bar\" viewBox=\"0 0 100 12\" preserveAspectRatio=\"none\" aria-hidden=\"true\">")
+		b.WriteString("<rect class=\"doc-chart-bg\" x=\"0\" y=\"0\" width=\"100\" height=\"12\" rx=\"2\"/>")
+		b.WriteString("<rect class=\"doc-chart-fg\" x=\"0\" y=\"0\" width=\"")
+		b.WriteString(pctStr)
+		b.WriteString("\" height=\"12\" rx=\"2\"/></svg><span class=\"doc-chart-detail\">")
+		writeEscaped(b, detail)
+		b.WriteString("</span></div>")
+	}
+	b.WriteString("</div>")
 }

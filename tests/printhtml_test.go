@@ -110,3 +110,29 @@ func TestPictureOfUnknownTypeIsRejected(t *testing.T) {
 		t.Fatal("want an error for a picture type the engine cannot name")
 	}
 }
+
+func TestLetterPageRuleAndChartCSS(t *testing.T) {
+	out, err := printhtml.RenderBytes(&document.Doc{
+		Keeps: document.PrintOnly,
+		Paper: document.Letter,
+		Blocks: []document.Block{
+			{Kind: document.BlockKindH1, Text: "Summary", Align: document.AlignCenter},
+			{Kind: document.BlockKindChart, Text: "Top", ChartKind: document.ChartHorizontalBars, ChartItems: []document.ChartItem{
+				{Label: "General", Value: 80, Detail: "80"},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RenderBytes Letter failed: %v", err)
+	}
+	html := string(out)
+	if !strings.Contains(html, "@page{size:letter;") {
+		t.Fatalf("missing letter @page rule: %s", html)
+	}
+	if strings.Contains(html, "style=") {
+		t.Fatalf("inline style attribute violates strict CSP: %s", html)
+	}
+	if !strings.Contains(html, "<svg class=\"doc-chart-bar\"") || !strings.Contains(html, "<rect class=\"doc-chart-fg\" x=\"0\" y=\"0\" width=\"100\"") {
+		t.Fatalf("expected inline vector SVG chart bars so printing works without background graphics: %s", html)
+	}
+}
